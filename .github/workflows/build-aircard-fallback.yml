@@ -1,0 +1,60 @@
+name: Build AirCard17 IPA fallback
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [aircard-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: biuhyygf/tempaircard
+          ref: 3fd34cba7608254b3646dd0a0e4eecb4c5f708f2
+          persist-credentials: false
+      - name: Restore pinned Airlift framework
+        run: |
+          set -euo pipefail
+          git init "$RUNNER_TEMP/aircard-upstream"
+          git -C "$RUNNER_TEMP/aircard-upstream" remote add origin https://github.com/Mak5er/AirCard-iOS.git
+          git -C "$RUNNER_TEMP/aircard-upstream" -c protocol.version=2 fetch --depth 1 origin 40640c4d827aeab8d798285b57d24fcf6be070d0
+          git -C "$RUNNER_TEMP/aircard-upstream" checkout FETCH_HEAD -- AirliftFFI.xcframework
+          cp -R "$RUNNER_TEMP/aircard-upstream/AirliftFFI.xcframework" .
+      - name: Generate project
+        run: |
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate
+      - name: Run simulator tests on Apple silicon
+        run: |
+          set -euo pipefail
+          if [ "$(uname -m)" != arm64 ]; then
+            echo 'Simulator tests skipped: AirliftFFI has no x86_64 simulator slice.'
+            exit 0
+          fi
+          SIMULATOR_ID="$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for k,v in sorted(d["devices"].items(), reverse=True) if "iOS" in k for x in v if x["name"].startswith("iPhone")))')"
+          xcodebuild -project AirCard-iOS.xcodeproj -scheme AirCard-iOS \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            CODE_SIGNING_ALLOWED=NO test
+      - name: Build unsigned IPA
+        run: bash ./build-ipa.sh Release
+      - name: Verify package
+        run: |
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile('build/AirCard17.ipa') as z:
+              app = 'Payload/AirCard17.app/'
+              info = plistlib.loads(z.read(app + 'Info.plist'))
+              assert info['CFBundleExecutable'] in [p[len(app):] for p in z.namelist() if p.startswith(app)]
+              print('Bundle:', info['CFBundleIdentifier'], 'minimum iOS:', info['MinimumOSVersion'])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AirCard17-modern-unsigned
+          path: build/AirCard17.ipa
+          if-no-files-found: error
