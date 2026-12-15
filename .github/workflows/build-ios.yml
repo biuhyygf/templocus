@@ -7,7 +7,8 @@ on:
 
 jobs:
   build:
-    runs-on: macos-26
+    # Avoid the constrained Apple-silicon runner pool; the IPA still targets arm64 iPhones.
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
