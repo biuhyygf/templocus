@@ -99,6 +99,7 @@ final class SpoofSession: ObservableObject {
     private var retryWork: DispatchWorkItem?
     private var retryAttempt = 0
     private var notifiedOfInterruption = false
+    private var previousPathSignature: String?
 
     private let favoritesKey = "locus.favorites"
     private let recentsKey = "locus.recents"
@@ -188,6 +189,9 @@ final class SpoofSession: ObservableObject {
     }
 
     private func networkPathChanged(_ path: NWPath) {
+        let signature = "\(path.status)-\(path.usesInterfaceType(.wifi))-\(path.usesInterfaceType(.cellular))-\(path.usesInterfaceType(.wiredEthernet))-\(path.usesInterfaceType(.other))-\(path.supportsIPv4)-\(path.supportsIPv6)"
+        guard signature != previousPathSignature else { return }
+        previousPathSignature = signature
         guard isSpoofing else { return }
         NSLog("[Locus][Session] network path changed status=%@ wifi=%d cellular=%d", String(describing: path.status), path.usesInterfaceType(.wifi) ? 1 : 0, path.usesInterfaceType(.cellular) ? 1 : 0)
 
@@ -516,7 +520,7 @@ final class SpoofSession: ObservableObject {
             postDropNotification("\(reason) Locus will retry while iOS allows it to run.")
         }
         guard retryWork == nil else { return }
-        let delay = min(60, 2 << min(retryAttempt, 5))
+        let delay = SessionRecoveryPolicy.retryDelay(attempt: retryAttempt)
         retryAttempt += 1
         let generation = engineGeneration
         let work = DispatchWorkItem { [weak self] in

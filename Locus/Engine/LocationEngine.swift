@@ -59,21 +59,15 @@ enum LocationEngine {
     private static let locationClear: Int32 = 12
     private static let requestTimeoutSeconds: UInt64 = 5
     private static var operationCounter: UInt64 = 0
-    private static let generationLock = NSLock()
-    private static var generation: UInt64 = 0
+    private static let generations = SessionGenerationGate()
 
     /// Invalidate queued location writes before a newer request or Stop.
     static func nextGeneration() -> UInt64 {
-        generationLock.lock()
-        defer { generationLock.unlock() }
-        generation &+= 1
-        return generation
+        generations.advance()
     }
 
     private static func isCurrent(_ expected: UInt64) -> Bool {
-        generationLock.lock()
-        defer { generationLock.unlock() }
-        return generation == expected
+        generations.isCurrent(expected)
     }
 
     static var isSessionActive: Bool { locationSimulation != nil }

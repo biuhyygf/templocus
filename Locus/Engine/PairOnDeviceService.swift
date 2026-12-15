@@ -26,7 +26,7 @@ final class PairOnDeviceService: ObservableObject {
 
     private var worker: Thread?
     private var callbackBox: PairCallbackBox?
-    private var cancelToken: OpaquePointer?
+    private var cancelToken: PairCancellationToken?
     private weak var pairingStore: PairingStore?
     private var backgroundTask = UIBackgroundTaskIdentifier.invalid
     private let keepAlive = PairingKeepAlive()
@@ -45,10 +45,11 @@ final class PairOnDeviceService: ObservableObject {
         phase = .advertising
         pin = nil
         debugPort = nil
-        guard let token = pairable_host_cancel_new() else {
+        guard let pointer = pairable_host_cancel_new() else {
             phase = .failed("Could not start pairing. Import an RPPairing file instead.")
             return
         }
+        let token = PairCancellationToken(pointer)
         let box = PairCallbackBox()
         box.owner = self
         callbackBox = box
@@ -88,7 +89,7 @@ final class PairOnDeviceService: ObservableObject {
     }
 
     func resetToIdle() {
-        if let cancelToken { pairable_host_cancel_signal(cancelToken) }
+        if let cancelToken { pairable_host_cancel_signal(cancelToken.pointer) }
         callbackBox?.owner = nil
         callbackBox = nil
         cancelToken = nil
@@ -227,7 +228,7 @@ final class PairOnDeviceService: ObservableObject {
         UNUserNotificationCenter.current().add(request)
     }
 
-    private static func runBlockingAccept(outputPath: String, box: PairCallbackBox, token: OpaquePointer) {
+    nonisolated private static func runBlockingAccept(outputPath: String, box: PairCallbackBox, token: PairCancellationToken) {
         let name = "Locus"
         let model = "Mac17,7"
 
@@ -246,7 +247,7 @@ final class PairOnDeviceService: ObservableObject {
                     Unmanaged.passUnretained(box).toOpaque(),
                     connectedTrampoline,
                     Unmanaged.passUnretained(box).toOpaque(),
-                    token,
+                    token.pointer,
                     &altIRK,
                     &outFile
                 )
@@ -263,7 +264,7 @@ final class PairOnDeviceService: ObservableObject {
             idevice_error_free(err)
             DispatchQueue.main.async {
                 box.owner?.completeAttempt(box, outputPath: outputPath, error: message)
-                pairable_host_cancel_free(token)
+                pairable_host_cancel_free(token.pointer)
                 try? FileManager.default.removeItem(atPath: outputPath)
             }
             return
@@ -272,7 +273,7 @@ final class PairOnDeviceService: ObservableObject {
         guard let outFile else {
             DispatchQueue.main.async {
                 box.owner?.completeAttempt(box, outputPath: outputPath, error: "Pairing finished but no pairing file was returned.")
-                pairable_host_cancel_free(token)
+                pairable_host_cancel_free(token.pointer)
                 try? FileManager.default.removeItem(atPath: outputPath)
             }
             return
@@ -296,7 +297,7 @@ final class PairOnDeviceService: ObservableObject {
             idevice_error_free(writeError)
             DispatchQueue.main.async {
                 box.owner?.completeAttempt(box, outputPath: outputPath, error: "Paired, but failed to save file: \(message)")
-                pairable_host_cancel_free(token)
+                pairable_host_cancel_free(token.pointer)
                 try? FileManager.default.removeItem(atPath: outputPath)
             }
             return
@@ -305,7 +306,7 @@ final class PairOnDeviceService: ObservableObject {
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: outputPath)
         DispatchQueue.main.async {
             box.owner?.completeAttempt(box, outputPath: outputPath, error: nil)
-            pairable_host_cancel_free(token)
+            pairable_host_cancel_free(token.pointer)
             try? FileManager.default.removeItem(atPath: outputPath)
         }
     }
@@ -335,6 +336,13 @@ private final class PairingKeepAlive: NSObject, CLLocationManagerDelegate {
 
 final class PairCallbackBox: @unchecked Sendable {
     weak var owner: PairOnDeviceService?
+}
+
+/// The Rust token may be signalled from the main actor while accept runs on a
+/// worker. It is freed on the main actor only after the worker has returned.
+private final class PairCancellationToken: @unchecked Sendable {
+    let pointer: OpaquePointer
+    init(_ pointer: OpaquePointer) { self.pointer = pointer }
 }
 
 private func pinDisplayTrampoline(pin: UnsafePointer<CChar>?, context: UnsafeMutableRawPointer?) {

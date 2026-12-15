@@ -12,6 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check recovery policy
+        run: |
+          swiftc -parse-as-library Locus/Support/SessionRecoveryPolicy.swift Tests/RecoveryPolicyChecks.swift -o "$RUNNER_TEMP/recovery-checks"
+          "$RUNNER_TEMP/recovery-checks"
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
