@@ -113,7 +113,7 @@ final class PairingStore: ObservableObject {
         guard !data.isEmpty else { return false }
         var handle: OpaquePointer?
         let error = data.withUnsafeBytes { bytes in
-            rp_pairing_file_from_bytes(bytes.bindMemory(to: UInt8.self).baseAddress, data.count, &handle)
+            rp_pairing_file_from_bytes(bytes.bindMemory(to: UInt8.self).baseAddress, UInt(data.count), &handle)
         }
         if let error {
             idevice_error_free(error)
