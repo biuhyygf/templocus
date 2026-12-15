@@ -1,12 +1,13 @@
 # Locus
 
-## Recovery build 1.0.12
+## Recovery build 1.0.13
 
-This build keeps the five-second location-service timeout and adds retries
-with backoff after a previously successful session disconnects. It cancels
-queued location writes when Stop is pressed and shows an interruption alert.
-The operating system can still suspend the app or terminate the tunnel, so
-background continuity must be verified on the actual phone.
+This build restores the location engine and session refresh code exactly from
+the iOS 17 cellular-reconnect 1.0.11 build, including its background resend,
+health checks, Wi-Fi/cellular handling, and five-second native timeout. It
+keeps the newer pairing validation and iOS 27 pairing fixes. The operating
+system can still suspend the app or terminate the tunnel, so background
+continuity must be verified on the actual phone.
 
 For iOS 17.4–26, create and validate an **RPPairing / Remote pairing** file
 for the same phone with `idevice_pair`; a standard Lockdown pairing plist is

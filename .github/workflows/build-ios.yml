@@ -12,11 +12,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check recovery policy
-        run: |
-          swiftc -parse-as-library Locus/Support/SessionRecoveryPolicy.swift Tests/RecoveryPolicyChecks.swift -o "$RUNNER_TEMP/recovery-checks"
-          "$RUNNER_TEMP/recovery-checks"
-
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -69,13 +64,13 @@ jobs:
           mkdir -p artifact/Payload
           cp -R build/Build/Products/Release-iphoneos/Locus.app artifact/Payload/
           cd artifact
-          zip -qry ../Locus-1.0.12-recovery-unsigned.ipa Payload
+          zip -qry ../Locus-1.0.13-original-recovery-unsigned.ipa Payload
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Locus-1.0.12-recovery-unsigned
-          path: Locus-1.0.12-recovery-unsigned.ipa
+          name: Locus-1.0.13-original-recovery-unsigned
+          path: Locus-1.0.13-original-recovery-unsigned.ipa
           if-no-files-found: error
 
 

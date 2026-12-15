@@ -10,7 +10,6 @@ enum LocationEngineError: LocalizedError {
     case locationSet
     case locationClear
     case notActive
-    case superseded
 
     var errorDescription: String? {
         switch self {
@@ -22,7 +21,6 @@ enum LocationEngineError: LocalizedError {
         case .locationSet: return "Failed to set simulated coordinates."
         case .locationClear: return "Failed to clear simulated location."
         case .notActive: return "No active simulation session."
-        case .superseded: return "The location request was superseded."
         }
     }
 
@@ -59,26 +57,12 @@ enum LocationEngine {
     private static let locationClear: Int32 = 12
     private static let requestTimeoutSeconds: UInt64 = 5
     private static var operationCounter: UInt64 = 0
-    private static let generations = SessionGenerationGate()
-
-    /// Invalidate queued location writes before a newer request or Stop.
-    static func nextGeneration() -> UInt64 {
-        generations.advance()
-    }
-
-    private static func isCurrent(_ expected: UInt64) -> Bool {
-        generations.isCurrent(expected)
-    }
 
     static var isSessionActive: Bool { locationSimulation != nil }
 
-    static func set(latitude: Double, longitude: Double, pairingPath: String, deviceIP: String, generation: UInt64) -> Result<Void, LocationEngineError> {
+    static func set(latitude: Double, longitude: Double, pairingPath: String, deviceIP: String) -> Result<Void, LocationEngineError> {
         var result: Result<Void, LocationEngineError> = .failure(.locationSet)
         queue.sync {
-            guard isCurrent(generation) else {
-                result = .failure(.superseded)
-                return
-            }
             operationCounter &+= 1
             let operation = operationCounter
             NSLog("[Locus][Engine] set begin op=%llu existing=%d", operation, locationSimulation == nil ? 0 : 1)
@@ -92,20 +76,18 @@ enum LocationEngine {
         return result
     }
 
-    static func invalidateAndClearAsync() {
-        _ = nextGeneration()
-        // Enqueue synchronously: a later user request must run after this clear.
-        queue.async {
+    static func clear() -> Result<Void, LocationEngineError> {
+        var result: Result<Void, LocationEngineError> = .failure(.notActive)
+        queue.sync {
             operationCounter &+= 1
             let operation = operationCounter
             NSLog("[Locus][Engine] clear begin op=%llu active=%d", operation, locationSimulation == nil ? 0 : 1)
             idevice_set_global_timeout(requestTimeoutSeconds)
             let code = clearLocked()
             NSLog("[Locus][Engine] clear end op=%llu code=%d active=%d", operation, code, locationSimulation == nil ? 0 : 1)
-            if code != ok {
-                NSLog("[Locus][Engine] clear failed or no session existed; code=%d", code)
-            }
+            result = code == ok ? .success(()) : .failure(.from(code: code))
         }
+        return result
     }
 
     /// Tear down a tunnel that may have become stale after a Wi-Fi/cellular

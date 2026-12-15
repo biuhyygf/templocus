@@ -96,10 +96,6 @@ final class SpoofSession: ObservableObject {
     private let pathMonitor = NWPathMonitor()
     private let pathMonitorQueue = DispatchQueue(label: "com.chrismack.locus.network-path", qos: .utility)
     private var activePairing: PairingStore?
-    private var retryWork: DispatchWorkItem?
-    private var retryAttempt = 0
-    private var notifiedOfInterruption = false
-    private var previousPathSignature: String?
 
     private let favoritesKey = "locus.favorites"
     private let recentsKey = "locus.recents"
@@ -140,9 +136,6 @@ final class SpoofSession: ObservableObject {
         stopJoystick()
         stopResend()
         stopHealth()
-        cancelRecovery()
-        retryAttempt = 0
-        notifiedOfInterruption = false
         engineGeneration &+= 1
         // Stop must not wait for the developer tunnel. If LocalDevVPN has
         // already dropped, the native clear call can wait indefinitely on a
@@ -153,12 +146,19 @@ final class SpoofSession: ObservableObject {
         simulated = nil
         status = .idle
         lastError = nil
-        activePairing = nil
         endBackground()
         locationKeeper.start()
         NSLog("[Locus][Session] stop requested; UI state reset immediately")
 
-        LocationEngine.invalidateAndClearAsync()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = LocationEngine.clear()
+            switch result {
+            case .success:
+                NSLog("[Locus][Session] native stop cleanup succeeded")
+            case .failure(let error):
+                NSLog("[Locus][Session] native stop cleanup deferred/failed: %@", error.localizedDescription)
+            }
+        }
     }
 
     /// Best-known real device coordinate (not the teleport pin).
@@ -189,14 +189,12 @@ final class SpoofSession: ObservableObject {
     }
 
     private func networkPathChanged(_ path: NWPath) {
-        let signature = "\(path.status)-\(path.usesInterfaceType(.wifi))-\(path.usesInterfaceType(.cellular))-\(path.usesInterfaceType(.wiredEthernet))-\(path.usesInterfaceType(.other))-\(path.supportsIPv4)-\(path.supportsIPv6)"
-        guard signature != previousPathSignature else { return }
-        previousPathSignature = signature
         guard isSpoofing else { return }
         NSLog("[Locus][Session] network path changed status=%@ wifi=%d cellular=%d", String(describing: path.status), path.usesInterfaceType(.wifi) ? 1 : 0, path.usesInterfaceType(.cellular) ? 1 : 0)
 
         guard path.status == .satisfied else {
-            scheduleRecovery("The network changed. Check LocalDevVPN if reconnection takes a while.")
+            status = .reconnecting
+            lastError = "Network changed; waiting for the developer tunnel to reconnect."
             return
         }
         guard let simulated, let pairing = activePairing else { return }
@@ -205,7 +203,6 @@ final class SpoofSession: ObservableObject {
         lastError = nil
         stopResend()
         stopHealth()
-        cancelRecovery()
         engineGeneration &+= 1
         let generation = engineGeneration
         isBusy = true
@@ -365,8 +362,6 @@ final class SpoofSession: ObservableObject {
         engineGeneration &+= 1
         let generation = engineGeneration
         let pairingPath = pairing.pairingPath
-        let operationGeneration = LocationEngine.nextGeneration()
-        let deviceIP = TunnelConfig.targetIP
         isBusy = true
         NSLog("[Locus][Session] apply generation=%d markRecent=%d", generation, markRecent ? 1 : 0)
         // The FFI can wait on a tunnel response. Never run it on the main
@@ -376,8 +371,7 @@ final class SpoofSession: ObservableObject {
                 latitude: coordinate.latitude,
                 longitude: coordinate.longitude,
                 pairingPath: pairingPath,
-                deviceIP: deviceIP,
-                generation: operationGeneration
+                deviceIP: TunnelConfig.targetIP
             )
             DispatchQueue.main.async {
                 guard let self, self.engineGeneration == generation else { return }
@@ -390,9 +384,6 @@ final class SpoofSession: ObservableObject {
                     self.activePairing = pairing
                     self.status = .active
                     self.lastError = nil
-                    self.cancelRecovery()
-                    self.retryAttempt = 0
-                    self.notifiedOfInterruption = false
                     self.beginBackground()
                     self.locationKeeper.start()
                     self.startResend(pairing: pairing)
@@ -402,10 +393,11 @@ final class SpoofSession: ObservableObject {
                     }
                 case .failure(let error):
                     NSLog("[Locus][Session] apply failed generation=%d error=%@", generation, error.localizedDescription)
+                    self.lastError = error.localizedDescription
                     if self.simulated != nil {
-                        self.scheduleRecovery(error.localizedDescription)
+                        self.status = .dropped(error.localizedDescription)
+                        self.postDropNotification(error.localizedDescription)
                     } else {
-                        self.lastError = error.localizedDescription
                         self.status = .idle
                     }
                 }
@@ -414,7 +406,7 @@ final class SpoofSession: ObservableObject {
     }
 
     private func tickJoystick(pairing: PairingStore) {
-        guard joystickActive, !isBusy, let current = simulated else { return }
+        guard joystickActive, let current = simulated else { return }
         let magnitude = hypot(joystickVector.dx, joystickVector.dy)
         guard magnitude > 0.08 else { return }
         let nx = joystickVector.dx / magnitude
@@ -432,8 +424,6 @@ final class SpoofSession: ObservableObject {
         let pairingPath = pairing.pairingPath
         let deviceIP = TunnelConfig.targetIP
         let generation = engineGeneration
-        // An old resend must never overwrite a newer teleport or run after Stop.
-        let operationGeneration = LocationEngine.nextGeneration()
         NSLog("[Locus][Session] resend timer start interval=8")
         let timer = DispatchSource.makeTimerSource(
             flags: [],
@@ -453,8 +443,7 @@ final class SpoofSession: ObservableObject {
                 latitude: sim.latitude,
                 longitude: sim.longitude,
                 pairingPath: pairingPath,
-                deviceIP: deviceIP,
-                generation: operationGeneration
+                deviceIP: deviceIP
             )
             DispatchQueue.main.async {
                 guard let self,
@@ -462,7 +451,9 @@ final class SpoofSession: ObservableObject {
                       self.isSpoofing else { return }
                 if case .failure(let error) = result {
                     NSLog("[Locus][Session] resend failed error=%@; reconnecting", error.localizedDescription)
-                    self.scheduleRecovery(error.localizedDescription)
+                    self.lastError = error.localizedDescription
+                    self.status = .reconnecting
+                    self.apply(sim, pairing: pairing, markRecent: false)
                 } else {
                     NSLog("[Locus][Session] resend succeeded")
                 }
@@ -493,8 +484,9 @@ final class SpoofSession: ObservableObject {
             LocationEngine.sessionActive { [weak self] active in
                 DispatchQueue.main.async {
                     guard let self, !active, self.isSpoofing,
-                          self.simulated != nil else { return }
-                    self.scheduleRecovery("The developer session disconnected.")
+                          let sim = self.simulated else { return }
+                    self.status = .reconnecting
+                    self.apply(sim, pairing: pairing, markRecent: false)
                 }
             }
         }
@@ -506,37 +498,6 @@ final class SpoofSession: ObservableObject {
         healthTimer?.setEventHandler {}
         healthTimer?.cancel()
         healthTimer = nil
-    }
-
-    /// Retry only a previously successful location. Back off to avoid a hot
-    /// loop when LocalDevVPN or the device service remains unavailable.
-    private func scheduleRecovery(_ reason: String) {
-        guard simulated != nil, activePairing != nil else { return }
-        stopResend()
-        stopHealth()
-        status = .reconnecting
-        if !notifiedOfInterruption {
-            notifiedOfInterruption = true
-            postDropNotification("\(reason) Locus will retry while iOS allows it to run.")
-        }
-        guard retryWork == nil else { return }
-        let delay = SessionRecoveryPolicy.retryDelay(attempt: retryAttempt)
-        retryAttempt += 1
-        let generation = engineGeneration
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.retryWork = nil
-            guard self.engineGeneration == generation, self.isSpoofing,
-                  let coordinate = self.simulated, let pairing = self.activePairing else { return }
-            self.apply(coordinate, pairing: pairing, markRecent: false)
-        }
-        retryWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(delay), execute: work)
-    }
-
-    private func cancelRecovery() {
-        retryWork?.cancel()
-        retryWork = nil
     }
 
     private func pushRecent(_ coordinate: CLLocationCoordinate2D) {
