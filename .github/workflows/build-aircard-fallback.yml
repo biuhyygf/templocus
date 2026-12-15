@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: biuhyygf/tempaircard
-          ref: 4fd8b38c828ca96a0cbe69f2cb8ced3dd019a2d7
+          ref: 1c774c2de2b55d8726879682288940b1526f82b4
           persist-credentials: false
       - name: Restore pinned Airlift framework
         run: |
