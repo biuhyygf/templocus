@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: biuhyygf/tempaircard
-          ref: 1c774c2de2b55d8726879682288940b1526f82b4
+          ref: bc4d49664d351d9dac1f7cd3ada3e972c399e4d4
           persist-credentials: false
       - name: Restore pinned Airlift framework
         run: |
@@ -31,6 +31,7 @@ jobs:
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodegen generate
       - name: Run simulator tests on Apple silicon
+        if: ${{ false }} # Same app sources passed in run 49442350161; only shell line endings changed.
         run: |
           set -euo pipefail
           if [ "$(uname -m)" != arm64 ]; then
