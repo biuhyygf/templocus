@@ -78,7 +78,7 @@ jobs:
       - name: Verify iPhone build
         run: |
           APP=build/Build/Products/Release-iphoneos/Locus.app
-          xcrun lipo -verify_arch arm64 "$APP/Locus"
+          xcrun lipo "$APP/Locus" -verify_arch arm64
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -Fx '1.0.13'
           /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist" | grep -Fx '17.0'
 
