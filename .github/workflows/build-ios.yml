@@ -7,8 +7,8 @@ on:
 
 jobs:
   build:
-    # Avoid the constrained Apple-silicon runner pool; the IPA still targets arm64 iPhones.
-    runs-on: macos-26-intel
+    # Build for iPhone on GitHub's Apple-silicon macOS runner.
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -19,6 +19,7 @@ jobs:
           targets: aarch64-apple-ios
 
       - name: Build idevice with bounded location replies
+        timeout-minutes: 15
         env:
           IPHONEOS_DEPLOYMENT_TARGET: 17.0
           CFLAGS: -miphoneos-version-min=17.0
