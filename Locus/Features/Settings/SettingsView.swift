@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import NetworkExtension
 
 struct SettingsView: View {
     @EnvironmentObject private var pairing: PairingStore
@@ -11,6 +12,7 @@ struct SettingsView: View {
     @State private var showNameEasterEgg = false
     @State private var tunnelIP = TunnelConfig.targetIP
     @State private var localDevVPNInstalled = LocalDevVPN.isInstalled
+    @State private var tunnelDetected = LocalDevVPN.isConnected
     @Environment(\.scenePhase) private var scenePhase
 
     private var supportsOnDevicePairing: Bool {
@@ -29,7 +31,7 @@ struct SettingsView: View {
             List {
                 Section {
                     Label {
-                        Text(pairing.hasPairingFile ? "RPPairing file installed" : "No pairing file")
+                        Text(pairing.hasPairingFile ? "RPPairing file present" : "No pairing file")
                     } icon: {
                         Image(systemName: pairing.hasPairingFile ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                             .foregroundStyle(pairing.hasPairingFile ? LocusTheme.statusGood : LocusTheme.statusWarn)
@@ -60,7 +62,7 @@ struct SettingsView: View {
                     Text("Developer pairing")
                 } footer: {
                     Text(supportsOnDevicePairing
-                         ? "On iOS 27, use Pair on this iPhone — no computer. Locus advertises a pairable host; confirm the 6-digit code under Settings › Privacy & Security › Developer Mode › Pair with Host. On older iOS, import an RPPairing file from idevice_pair (not a SideStore lockdown .mobiledevicepairing). LiveContainer: enable Fix File Picker on Locus, or use Paste / Share → LiveContainer → Locus."
+                         ? "A file restored from another iPhone may belong to that device. On iOS 27, use Pair on this iPhone to make a new one. Confirm the 6-digit code under Settings › Privacy & Security › Developer Mode › Pair with Host."
                          : "Import an RPPairing file from idevice_pair (not a SideStore lockdown .mobiledevicepairing). If the file picker fails (common in LiveContainer), enable Fix File Picker on the app, share the file into LiveContainer → Locus, or copy the plist and use Paste.")
                 }
 
@@ -70,13 +72,15 @@ struct SettingsView: View {
                         .autocorrectionDisabled()
                         .onSubmit {
                             TunnelConfig.setTargetIP(tunnelIP)
+                            tunnelDetected = LocalDevVPN.isConnected
                         }
                     LabeledContent("Status") {
-                        Text(LocalDevVPN.isConnected ? "Connected" : "Not connected")
-                            .foregroundStyle(LocalDevVPN.isConnected ? LocusTheme.statusGood : LocusTheme.statusWarn)
+                        Text(tunnelDetected ? "VPN interface detected" : "VPN interface not detected")
+                            .foregroundStyle(tunnelDetected ? LocusTheme.statusGood : LocusTheme.statusWarn)
                     }
                     Button("Save tunnel IP") {
                         TunnelConfig.setTargetIP(tunnelIP)
+                        tunnelDetected = LocalDevVPN.isConnected
                     }
                     Button {
                         if localDevVPNInstalled {
@@ -93,7 +97,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Tunnel")
                 } footer: {
-                    Text("Connect LocalDevVPN before teleporting. Default tunnel IP is 10.7.0.1. Locus will rebuild the developer tunnel when Wi‑Fi and cellular change.")
+                    Text("Connect LocalDevVPN before teleporting. Enter its Device IP here (usually 10.7.0.1), not its Tunnel IP. Interface detection does not verify the pairing or developer service.")
                 }
 
                 Section("Privacy") {
@@ -158,11 +162,16 @@ struct SettingsView: View {
             }
             .onAppear {
                 localDevVPNInstalled = LocalDevVPN.isInstalled
+                tunnelDetected = LocalDevVPN.isConnected
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     localDevVPNInstalled = LocalDevVPN.isInstalled
+                    tunnelDetected = LocalDevVPN.isConnected
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NEVPNStatusDidChange)) { _ in
+                tunnelDetected = LocalDevVPN.isConnected
             }
         }
     }

@@ -7,12 +7,8 @@ on:
 
 jobs:
   build:
-    name: Build (${{ matrix.runner }})
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.runner }}
+    name: Build (macos-15-intel)
+    runs-on: macos-15-intel
     timeout-minutes: 35
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -30,6 +26,11 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
+
+      - name: Check tunnel interface detection
+        run: |
+          swiftc -parse-as-library Locus/Support/TunnelInterfaceMatching.swift Tests/TunnelInterfaceChecks.swift -o "$RUNNER_TEMP/tunnel-checks"
+          "$RUNNER_TEMP/tunnel-checks"
 
       - name: Build idevice with bounded location replies
         timeout-minutes: 15
@@ -79,7 +80,8 @@ jobs:
         run: |
           APP=build/Build/Products/Release-iphoneos/Locus.app
           xcrun lipo "$APP/Locus" -verify_arch arm64
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -Fx '1.0.13'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist" | grep -Fx '1.0.14'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist" | grep -Fx '15'
           /usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist" | grep -Fx '17.0'
 
       - name: Package IPA
@@ -87,13 +89,13 @@ jobs:
           mkdir -p artifact/Payload
           cp -R build/Build/Products/Release-iphoneos/Locus.app artifact/Payload/
           cd artifact
-          zip -qry ../Locus-1.0.13-original-recovery-unsigned.ipa Payload
+          zip -qry ../Locus-1.0.14-vpn-status-unsigned.ipa Payload
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Locus-1.0.13-original-recovery-unsigned-${{ matrix.runner }}
-          path: Locus-1.0.13-original-recovery-unsigned.ipa
+          name: Locus-1.0.14-vpn-status-unsigned
+          path: Locus-1.0.14-vpn-status-unsigned.ipa
           if-no-files-found: error
 
 
